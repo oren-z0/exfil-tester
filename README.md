@@ -4,7 +4,8 @@ Generate a **fake** PSBT, sign it with an air-gapped hardware wallet (SeedSigner
 
 A single offline HTML file is produced so you can run the tool without a network.
 
-**Repository:** https://github.com/oren-z0/exfil-tester
+**Repository:** https://github.com/oren-z0/exfil-tester  
+**Online demo:** https://niot.space/exfil-tester.html
 
 ## Warning
 
