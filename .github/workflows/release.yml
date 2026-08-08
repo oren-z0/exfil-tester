@@ -24,7 +24,16 @@ jobs:
         run: npm ci
 
       - name: Sync package.json version from tag
-        run: npm version "${GITHUB_REF_NAME#v}" --no-git-tag-version
+        # No-op (exit 0) when package.json already matches the tag — the usual case
+        # if you bumped the version in the commit before tagging.
+        run: |
+          TAG_VERSION="${GITHUB_REF_NAME#v}"
+          CURRENT="$(node -p "require('./package.json').version")"
+          if [ "$CURRENT" = "$TAG_VERSION" ]; then
+            echo "package.json already at $TAG_VERSION"
+          else
+            npm version "$TAG_VERSION" --no-git-tag-version
+          fi
 
       - name: Test
         run: npm test
