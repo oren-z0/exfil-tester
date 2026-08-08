@@ -37,6 +37,17 @@ python -m http.server 8000
 
 Then open `http://localhost:8000/`.
 
+## CI and releases
+
+- **Every push / PR:** GitHub Actions runs tests, builds the single-file HTML, and uploads it as a workflow artifact (`exfil-tester-html`, kept 14 days).
+- **Version tags (`v*`):** pushing a tag such as `v0.1.0` creates a [GitHub Release](https://github.com/oren-z0/exfil-tester/releases) with `exfil-tester-v0.1.0.html` attached (the recommended download for users). The tag version is injected into the page banner.
+
+```bash
+# after bumping / committing on main:
+git tag v0.1.0
+git push origin v0.1.0
+```
+
 ## How comparison works
 
 1. The page builds a mainnet native-segwit (BIP84) PSBT with `witnessUtxo` + BIP32 derivation metadata (no real prev-txs).
