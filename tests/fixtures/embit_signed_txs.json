@@ -1,0 +1,119 @@
+[
+  {
+    "id": "two-input-change",
+    "spec": {
+      "mnemonic": "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
+      "lockTime": 901234,
+      "psbtVersion": 2,
+      "inputs": [
+        {
+          "txid": "75ddabb27b8845f5247975c8a5ba7c6f336c4570708ebe230caf6db5217ae858",
+          "vout": 3,
+          "amountSats": "250000",
+          "account": 0,
+          "change": 0,
+          "addressIndex": 5,
+          "sequence": 4294967293
+        },
+        {
+          "txid": "1dea7cd05979072a3578cab271c02244ea8a090bbb46aa680a65ecd27d77cf05",
+          "vout": 42,
+          "amountSats": "125000",
+          "account": 1,
+          "change": 1,
+          "addressIndex": 77,
+          "sequence": 4294967293
+        }
+      ],
+      "outputs": [
+        {
+          "amountSats": "200000",
+          "dest": {
+            "kind": "address",
+            "address": "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4"
+          }
+        },
+        {
+          "amountSats": "170000",
+          "dest": {
+            "kind": "change",
+            "account": 0,
+            "change": 1,
+            "addressIndex": 12
+          }
+        }
+      ]
+    },
+    "signedTxHexGrind": "0200000000010258e87a21b56daf0c23be8e7070456c336f7cbaa5c8757924f545887bb2abdd750300000000fdffffff05cf777dd2ec650a68aa46bb0b098aea4422c071b2ca78352a077959d07cea1d2a00000000fdffffff02400d030000000000160014751e76e8199196d454941c45d1b3a323f1433bd61098020000000000160014d0a9912912e48e6c96433eb91745b679f49ba0530247304402200bce3dcfc74b777bb458a5216745d2cff08e62e8faa4e7bb98716d77e63554b302200b960321c5361c9b0c00c493a4cecf9ed34c20667713404f079b1a098f9bf76b01210284ae0efbe5cb35b24036d48d49d3c55a84fa75552bd162fc3a2a55e2997dd45902473044022020ce852053f400963ae6e0bf9e8a153b459331f8f410e98ea8bf2b4d1b59b89e022057d7c83ff6a06f5640bec448df754739846cf918e29fd59340d86727e3ff4540012102c3a64f48ea05117b5627d049e4463ddff48e1ad6d7b8002af93dabac1c31d70072c00d00",
+    "signedTxHexPlain": "0200000000010258e87a21b56daf0c23be8e7070456c336f7cbaa5c8757924f545887bb2abdd750300000000fdffffff05cf777dd2ec650a68aa46bb0b098aea4422c071b2ca78352a077959d07cea1d2a00000000fdffffff02400d030000000000160014751e76e8199196d454941c45d1b3a323f1433bd61098020000000000160014d0a9912912e48e6c96433eb91745b679f49ba0530247304402200bce3dcfc74b777bb458a5216745d2cff08e62e8faa4e7bb98716d77e63554b302200b960321c5361c9b0c00c493a4cecf9ed34c20667713404f079b1a098f9bf76b01210284ae0efbe5cb35b24036d48d49d3c55a84fa75552bd162fc3a2a55e2997dd45902473044022020ce852053f400963ae6e0bf9e8a153b459331f8f410e98ea8bf2b4d1b59b89e022057d7c83ff6a06f5640bec448df754739846cf918e29fd59340d86727e3ff4540012102c3a64f48ea05117b5627d049e4463ddff48e1ad6d7b8002af93dabac1c31d70072c00d00"
+  },
+  {
+    "id": "single-input-24word",
+    "spec": {
+      "mnemonic": "letter advice cage absurd amount doctor acoustic avoid letter advice cage absurd amount doctor acoustic avoid letter advice cage absurd amount doctor acoustic bless",
+      "lockTime": 0,
+      "psbtVersion": 2,
+      "inputs": [
+        {
+          "txid": "fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
+          "vout": 0,
+          "amountSats": "2000",
+          "account": 3,
+          "change": 0,
+          "addressIndex": 499,
+          "sequence": 4294967295
+        }
+      ],
+      "outputs": [
+        {
+          "amountSats": "1500",
+          "dest": {
+            "kind": "address",
+            "address": "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4"
+          }
+        }
+      ]
+    },
+    "signedTxHexGrind": "02000000000101feffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff0000000000ffffffff01dc05000000000000160014751e76e8199196d454941c45d1b3a323f1433bd60247304402201f990aff978d6468d550c39b9d2d2971f3bab2c131d2064b14963f64e40a2e6b02202882fb2e4b0e9c448073ca935303b00f15cd30be863d0c5b61bf8935bec0c64c0121034b33ed5a9f358ea4963929c22e7750ecccbdcc1ac1bf6b1d2eff30ce566c144200000000",
+    "signedTxHexPlain": "02000000000101feffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff0000000000ffffffff01dc05000000000000160014751e76e8199196d454941c45d1b3a323f1433bd60247304402201f990aff978d6468d550c39b9d2d2971f3bab2c131d2064b14963f64e40a2e6b02202882fb2e4b0e9c448073ca935303b00f15cd30be863d0c5b61bf8935bec0c64c0121034b33ed5a9f358ea4963929c22e7750ecccbdcc1ac1bf6b1d2eff30ce566c144200000000"
+  },
+  {
+    "id": "high-locktime",
+    "spec": {
+      "mnemonic": "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
+      "lockTime": 1999999,
+      "psbtVersion": 2,
+      "inputs": [
+        {
+          "txid": "aabbccddeeff00112233445566778899aabbccddeeff00112233445566778899",
+          "vout": 7,
+          "amountSats": "50000",
+          "account": 0,
+          "change": 1,
+          "addressIndex": 0,
+          "sequence": 4294967293
+        }
+      ],
+      "outputs": [
+        {
+          "amountSats": "20000",
+          "dest": {
+            "kind": "address",
+            "address": "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4"
+          }
+        },
+        {
+          "amountSats": "28000",
+          "dest": {
+            "kind": "change",
+            "account": 0,
+            "change": 1,
+            "addressIndex": 3
+          }
+        }
+      ]
+    },
+    "signedTxHexGrind": "0200000000010199887766554433221100ffeeddccbbaa99887766554433221100ffeeddccbbaa0700000000fdffffff02204e000000000000160014751e76e8199196d454941c45d1b3a323f1433bd6606d0000000000001600146699dcb439b655f30e207bb363b5be98afc595cf0247304402200aaae3e3c49c3d6d2675c1d1b44bb50f81c01490064abd83d48ddcdb22b6d0c202201bae3aea7cc6afd202975d7f00078aabc761a8685e8ce758c5115685c8e644ef012103025324888e429ab8e3dbaf1f7802648b9cd01e9b418485c5fa4c1b9b5700e1a67f841e00",
+    "signedTxHexPlain": "0200000000010199887766554433221100ffeeddccbbaa99887766554433221100ffeeddccbbaa0700000000fdffffff02204e000000000000160014751e76e8199196d454941c45d1b3a323f1433bd6606d0000000000001600146699dcb439b655f30e207bb363b5be98afc595cf0247304402200aaae3e3c49c3d6d2675c1d1b44bb50f81c01490064abd83d48ddcdb22b6d0c202201bae3aea7cc6afd202975d7f00078aabc761a8685e8ce758c5115685c8e644ef012103025324888e429ab8e3dbaf1f7802648b9cd01e9b418485c5fa4c1b9b5700e1a67f841e00"
+  }
+]
