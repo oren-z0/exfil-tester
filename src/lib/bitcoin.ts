@@ -3,16 +3,21 @@
  * signing with the nonce-selection algorithms used by different hardware wallets,
  * finalization, and comparison of wallet-returned artifacts.
  */
-import { base64, hex } from '@scure/base';
+import { base58check, base64, hex } from '@scure/base';
 import { HDKey } from '@scure/bip32';
 import { mnemonicToSeedSync } from '@scure/bip39';
 import { secp256k1 as secp } from '@noble/curves/secp256k1.js';
+import { sha256 } from '@noble/hashes/sha2.js';
 import * as btc from '@scure/btc-signer';
 import { SigHash } from '@scure/btc-signer';
 import { concatBytes, hash160 } from '@scure/btc-signer/utils.js';
 
 export const HARDENED = 0x80000000;
 export const PSBT_MAGIC = Uint8Array.of(0x70, 0x73, 0x62, 0x74, 0xff); // "psbt\xff"
+
+/** BIP84 / SLIP-0132 version bytes for mainnet native-segwit account xpubs ("zpub"). */
+const ZPUB_VERSION = Uint8Array.of(0x04, 0xb2, 0x47, 0x46);
+const b58check = base58check(sha256);
 
 export interface InputSpec {
   txid: string; // 64 hex chars, display order (as shown by block explorers)
@@ -65,6 +70,34 @@ export function path84(account: number, change: number, index: number): number[]
 
 export function pathString(account: number, change: number, index: number): string {
   return `m/84h/0h/${account}h/${change}/${index}`;
+}
+
+/** BIP84 account node at m/84h/0h/<account>h. */
+export function derive84Account(root: HDKey, account = 0): HDKey {
+  return root
+    .deriveChild(84 + HARDENED)
+    .deriveChild(0 + HARDENED)
+    .deriveChild(account + HARDENED);
+}
+
+/**
+ * Account-level extended public key for BIP84 (m/84h/0h/<account>h), serialized as a
+ * SLIP-0132 "zpub" — what wallets typically show as the native-segwit account xpub.
+ */
+export function accountXpub(root: HDKey, account = 0): string {
+  const decoded = b58check.decode(derive84Account(root, account).publicExtendedKey);
+  const payload = new Uint8Array(decoded);
+  payload.set(ZPUB_VERSION, 0);
+  return b58check.encode(payload);
+}
+
+/** First `count` receive addresses at m/84h/0h/<account>h/0/<i>. */
+export function receiveAddresses(root: HDKey, account = 0, count = 5): string[] {
+  const addresses: string[] = [];
+  for (let i = 0; i < count; i++) {
+    addresses.push(addressForKey(derive84(root, account, 0, i).publicKey!));
+  }
+  return addresses;
 }
 
 export function addressForKey(pubKey: Uint8Array): string {

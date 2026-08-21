@@ -14,6 +14,8 @@ import {
   bytesStartWith,
   PSBT_MAGIC,
   classifyBytes,
+  accountXpub,
+  receiveAddresses,
   txidFromTxHex,
   vsizeFromTxHex,
   type Analysis,
@@ -225,6 +227,10 @@ Alpine.data('app', () => {
   signedTxid: null as string | null,
   buildProblem: 'Enter a seed phrase to build the PSBT.',
   seedQrVisible: false,
+  /** BIP84 account xpub (zpub) for m/84h/0h/0h when the seed is valid. */
+  accountXpub: '',
+  /** First 5 receive addresses (m/84h/0h/0h/0/0..4), one per line. */
+  receiveAddressesText: '',
   /** Which copy-button tooltip is visible (`'psbt'`, a variant label, or null). */
   copiedKey: null as string | null,
 
@@ -496,10 +502,15 @@ Alpine.data('app', () => {
         lastSeedQrDigits = digits;
         void renderQr(seedCanvas, digits, 240);
       }
+      const root = rootFor(mnemonic);
+      this.accountXpub = accountXpub(root, 0);
+      this.receiveAddressesText = receiveAddresses(root, 0, 5).join('\n');
     } else {
       this.seedQrVisible = false;
       lastSeedQrDigits = '';
       clearCanvas(seedCanvas);
+      this.accountXpub = '';
+      this.receiveAddressesText = '';
     }
 
     // PSBT + expected signed transactions.
@@ -578,7 +589,7 @@ Alpine.data('app', () => {
             rootFor(currentSpec.mnemonic)
           );
           // Replace PSBT base64/hex, UR parts, etc. with the extracted raw transaction hex
-          // in the same text box (section 8).
+          // in the same text box (section 7).
           if (this.analysis.ok && this.analysis.txHex && artifactText !== this.analysis.txHex) {
             this.artifactText = this.analysis.txHex;
           }
@@ -589,7 +600,7 @@ Alpine.data('app', () => {
     }
   },
 
-  // --- section 6/7: copy helpers ---
+  // --- section 5/6: copy helpers ---
   selectAll(event: Event): void {
     (event.target as HTMLTextAreaElement).select();
   },
@@ -619,7 +630,7 @@ Alpine.data('app', () => {
     }, 1600);
   },
 
-  // --- section 8: signed transaction intake ---
+  // --- section 7: signed transaction intake ---
   async handleFileInput(event: Event): Promise<void> {
     const input = event.target as HTMLInputElement;
     const file = input.files?.[0];

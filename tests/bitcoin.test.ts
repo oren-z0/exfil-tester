@@ -10,6 +10,7 @@ import * as btc from '@scure/btc-signer';
 import { secp256k1 as secp } from '@noble/curves/secp256k1.js';
 import { sha256 } from '@noble/hashes/sha2.js';
 import {
+  accountXpub,
   addressForKey,
   analyzeArtifact,
   buildPsbt,
@@ -19,6 +20,7 @@ import {
   finalTxFromSignedPsbt,
   parseArtifactText,
   path84,
+  receiveAddresses,
   rootFromMnemonic,
   signedTxHex,
   signHashWithVariant,
@@ -91,6 +93,16 @@ describe('BIP84 derivation', () => {
 
   it('has the BIP84 test-vector master fingerprint', () => {
     expect(root.fingerprint).toBe(0x73c5da0a);
+  });
+
+  it('exports the BIP84 account zpub and receive addresses', () => {
+    expect(accountXpub(root, 0)).toBe(
+      'zpub6rFR7y4Q2AijBEqTUquhVz398htDFrtymD9xYYfG1m4wAcvPhXNfE3EfH1r1ADqtfSdVCToUG868RvUUkgDKf31mGDtKsAYz2oz2AGutZYs'
+    );
+    expect(receiveAddresses(root, 0, 2)).toEqual([
+      'bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu',
+      'bc1qnjg0jd8228aq7egyzacy8cys3knf9xvrerkf9g',
+    ]);
   });
 });
 
