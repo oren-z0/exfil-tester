@@ -23,7 +23,7 @@ import {
   type SignedVariant,
   type TxSpec,
 } from './lib/bitcoin';
-import { seedQrDigits } from './lib/seedqr';
+import { compactSeedQrBytes, seedQrDigits, type SeedQrFormat } from './lib/seedqr';
 import { MultiQrDecoder, psbtToUrFrames } from './lib/urqr';
 import { QrAnimator, renderQr } from './lib/qr';
 import { CameraQrScanner, type ScanHit } from './lib/scanner';
@@ -143,7 +143,7 @@ let cachedRootMnemonic = '';
 let cachedRoot: HDKey | null = null;
 let psbtAnimator: QrAnimator | null = null;
 let lastAnimatedPsbt = '';
-let lastSeedQrDigits = '';
+let lastSeedQrKey = '';
 let cameraScanner: CameraQrScanner | null = null;
 let scanDecoder: MultiQrDecoder | null = null;
 let recomputeTimer: ReturnType<typeof setTimeout> | null = null;
@@ -227,6 +227,7 @@ Alpine.data('app', () => {
   signedTxid: null as string | null,
   buildProblem: 'Enter a seed phrase to build the PSBT.',
   seedQrVisible: false,
+  seedQrFormat: 'compact' as SeedQrFormat,
   /** BIP84 account xpub (zpub) for m/84h/0h/0h when the seed is valid. */
   accountXpub: '',
   /** First 5 receive addresses (m/84h/0h/0h/0/0..4), one per line. */
@@ -250,6 +251,7 @@ Alpine.data('app', () => {
 
   init(this: any) {
     this.$watch('stateSignature', () => this.scheduleRecompute());
+    this.$watch('seedQrFormat', () => this.renderSeedQr());
     this.recompute();
   },
 
@@ -394,6 +396,25 @@ Alpine.data('app', () => {
     this.seed.error = null;
   },
 
+  renderSeedQr(this: any): void {
+    const mnemonic = parseMnemonic(this.seed.value);
+    const canvas = this.$refs.seedQrCanvas as HTMLCanvasElement | undefined;
+    this.seedQrVisible = !!mnemonic;
+    if (!mnemonic) {
+      lastSeedQrKey = '';
+      clearCanvas(canvas);
+      return;
+    }
+    const key = `${this.seedQrFormat}:${mnemonic}`;
+    if (canvas && key !== lastSeedQrKey) {
+      const payload = this.seedQrFormat === 'compact'
+        ? compactSeedQrBytes(mnemonic)
+        : seedQrDigits(mnemonic);
+      lastSeedQrKey = key;
+      void renderQr(canvas, payload, 240);
+    }
+  },
+
   // --- section 2: locktime ---
   setRandomLockTime(): void {
     this.lockTime.value = String(randomLockTime());
@@ -493,22 +514,13 @@ Alpine.data('app', () => {
 
   recompute(this: any): void {
     // Seed QR (independent of the rest of the form).
+    this.renderSeedQr();
     const mnemonic = parseMnemonic(this.seed.value);
-    const seedCanvas = this.$refs.seedQrCanvas as HTMLCanvasElement | undefined;
     if (mnemonic) {
-      this.seedQrVisible = true;
-      const digits = seedQrDigits(mnemonic);
-      if (digits !== lastSeedQrDigits && seedCanvas) {
-        lastSeedQrDigits = digits;
-        void renderQr(seedCanvas, digits, 240);
-      }
       const root = rootFor(mnemonic);
       this.accountXpub = accountXpub(root, 0);
       this.receiveAddressesText = receiveAddresses(root, 0, 5).join('\n');
     } else {
-      this.seedQrVisible = false;
-      lastSeedQrDigits = '';
-      clearCanvas(seedCanvas);
       this.accountXpub = '';
       this.receiveAddressesText = '';
     }

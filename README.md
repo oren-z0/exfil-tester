@@ -57,7 +57,7 @@ git push origin v0.1.0
    - **RFC 6979 plain** — trezor-crypto family and others
 3. Wallet returns (often a trimmed signed PSBT via animated BC-UR). Signatures are merged into the local PSBT, finalized, and the extracted tx hex is compared.
 
-BBQr is not used: Specter DIY does not support it. Seed import uses Standard SeedQR (numeric BIP-39 word indices), which both wallets support.
+BBQr is not used: Specter DIY does not support it. Seed import defaults to Compact SeedQR (raw binary entropy). Use the selector above the seed QR to switch to Standard SeedQR (numeric BIP-39 word indices). Both formats are supported by SeedSigner and Specter DIY.
 
 ## Regenerating embit golden fixtures
 

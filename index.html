@@ -111,11 +111,25 @@
           </div>
         </div>
         <div x-show="seedQrVisible" class="flex w-full flex-col items-start gap-3">
+          <label class="flex flex-wrap items-center gap-2 text-sm text-slate-300">
+            Seed QR format:
+            <select
+              x-model="seedQrFormat"
+              class="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500/40"
+            >
+            <option value="compact">Compact SeedQR</option>
+            <option value="standard">Standard SeedQR</option>
+            </select>
+          </label>
           <div class="rounded-xl bg-white p-3">
             <canvas x-ref="seedQrCanvas" width="240" height="240"></canvas>
           </div>
-          <p class="text-sm text-slate-400">
+          <p x-show="seedQrFormat === 'standard'" class="text-sm text-slate-400">
             Standard <strong>SeedQR</strong> &mdash; scan it with either
+            <strong>SeedSigner</strong> or <strong>Specter&nbsp;DIY</strong> to load this seed.
+          </p>
+          <p x-show="seedQrFormat === 'compact'" class="text-sm text-slate-400">
+            Compact <strong>SeedQR</strong> &mdash; scan it with either
             <strong>SeedSigner</strong> or <strong>Specter&nbsp;DIY</strong> to load this seed.
           </p>
           <div class="space-y-1 text-sm text-slate-400">

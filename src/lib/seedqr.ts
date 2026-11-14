@@ -5,6 +5,14 @@
  * Spec: https://github.com/SeedSigner/seedsigner/blob/dev/docs/seed_qr/README.md
  */
 import { wordlist } from '@scure/bip39/wordlists/english.js';
+import { mnemonicToEntropy } from '@scure/bip39';
+
+export type SeedQrFormat = 'standard' | 'compact';
+
+/** Compact SeedQR stores the mnemonic's raw entropy, without the BIP-39 checksum. */
+export function compactSeedQrBytes(mnemonic: string): Uint8Array {
+  return mnemonicToEntropy(mnemonic.trim().toLowerCase().split(/\s+/).join(' '), wordlist);
+}
 
 export function seedQrDigits(mnemonic: string): string {
   const words = mnemonic.trim().toLowerCase().split(/\s+/);

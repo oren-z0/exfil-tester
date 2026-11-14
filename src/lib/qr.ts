@@ -1,8 +1,12 @@
 import QRCode from 'qrcode';
 
-/** Renders a QR code onto a canvas. Numeric-only payloads use numeric mode automatically. */
-export async function renderQr(canvas: HTMLCanvasElement, text: string, width = 260): Promise<void> {
-  await QRCode.toCanvas(canvas, text, {
+/** Numeric strings use numeric mode; raw bytes are preserved in an explicit byte segment. */
+export async function renderQr(
+  canvas: HTMLCanvasElement,
+  payload: string | Uint8Array,
+  width = 260
+): Promise<void> {
+  await QRCode.toCanvas(canvas, typeof payload === 'string' ? payload : [{ data: payload, mode: 'byte' }], {
     errorCorrectionLevel: 'L',
     margin: 2,
     width,

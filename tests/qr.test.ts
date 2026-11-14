@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { hex } from '@scure/base';
-import { mnemonicFromSeedQrDigits, seedQrDigits } from '../src/lib/seedqr';
+import jsQR from 'jsqr';
+import { compactSeedQrBytes, mnemonicFromSeedQrDigits, seedQrDigits } from '../src/lib/seedqr';
+import { renderQr } from '../src/lib/qr';
 import { cborDecodeBytes, cborEncodeBytes, MultiQrDecoder, psbtToUrFrames } from '../src/lib/urqr';
 import {
   MIN_TOTAL_FOR_RANDOM_OUTPUTS,
@@ -42,6 +44,64 @@ describe('SeedQR', () => {
     const mnemonic =
       'letter advice cage absurd amount doctor acoustic avoid letter advice cage absurd amount doctor acoustic avoid letter advice cage absurd amount doctor acoustic bless';
     expect(mnemonicFromSeedQrDigits(seedQrDigits(mnemonic))).toBe(mnemonic);
+  });
+
+  // Published Compact SeedQR vectors, including bytes that text encoders can corrupt.
+  const vectors = [
+    {
+      mnemonic: 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about',
+      entropy: '00000000000000000000000000000000',
+      standardVersion: 2,
+      compactVersion: 1,
+    },
+    {
+      mnemonic: 'vocal tray giggle tool duck letter category pattern train magnet excite swamp',
+      entropy: 'f55cf587f2543d01090d0ae710bd3b6d',
+      standardVersion: 2,
+      compactVersion: 1,
+    },
+    {
+      mnemonic: 'attack pizza motion avocado network gather crop fresh patrol unusual wild holiday candy pony ranch winter theme error hybrid van cereal salon goddess expire',
+      entropy: '0e74b64107f94cc0ccfae6a13dcbec3662154fec67e0e00999c07892597d190a',
+      standardVersion: 3,
+      compactVersion: 2,
+    },
+  ];
+
+  it.each(vectors)('encodes Compact SeedQR entropy $entropy', ({ mnemonic, entropy }) => {
+    expect(hex.encode(compactSeedQrBytes(mnemonic))).toBe(entropy);
+  });
+
+  it.each(vectors)('renders and decodes both formats for $entropy', async (vector) => {
+    // Capture the real QR renderer's pixels without requiring a browser canvas.
+    let pixels: Uint8ClampedArray = new Uint8ClampedArray(0);
+    const canvas = {
+      width: 0,
+      height: 0,
+      style: {},
+      getContext: () => ({
+        createImageData: (width: number, height: number) => ({
+          data: new Uint8ClampedArray(width * height * 4),
+        }),
+        clearRect: () => {},
+        putImageData: (image: { data: Uint8ClampedArray }) => { pixels = image.data; },
+      }),
+    };
+    // Switch back to standard on the same canvas as well.
+    for (const format of ['standard', 'compact', 'standard']) {
+      const payload = format === 'compact'
+        ? compactSeedQrBytes(vector.mnemonic)
+        : seedQrDigits(vector.mnemonic);
+      await renderQr(canvas as unknown as HTMLCanvasElement, payload, 240);
+      const decoded = jsQR(pixels, canvas.width, canvas.height);
+      expect(decoded).not.toBeNull();
+      expect(decoded!.version).toBe(format === 'compact' ? vector.compactVersion : vector.standardVersion);
+      if (format === 'compact') {
+        expect(hex.encode(Uint8Array.from(decoded!.binaryData))).toBe(vector.entropy);
+      } else {
+        expect(mnemonicFromSeedQrDigits(decoded!.data)).toBe(vector.mnemonic);
+      }
+    }
   });
 });
 
