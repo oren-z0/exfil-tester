@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta
       name="description"
-      content="Generate fake PSBTs, sign them with an air-gapped hardware wallet, and compare the result against expected deterministic signatures to detect nonce-based seed exfiltration attacks such as Dark Skippy."
+          content="Generate fake PSBTs or BIP-137 messages, sign them with an air-gapped hardware wallet, and compare the result against expected deterministic signatures to detect nonce-based seed exfiltration attacks such as Dark Skippy."
     />
     <title>Basic Exfil Tester</title>
     <script type="module" src="/src/main.ts"></script>
@@ -20,9 +20,9 @@
         </h1>
         <p class="-mt-2 text-sm text-slate-500">v%APP_VERSION%</p>
         <p class="text-slate-300">
-          Generate a <strong>fake</strong> PSBT, sign it with an air-gapped hardware wallet
-          (SeedSigner, Specter&nbsp;DIY, &hellip;), and compare the signed transaction byte-for-byte
-          against the results expected from standard deterministic-nonce algorithms
+          Generate a <strong>fake</strong> PSBT or a BIP-137 message, sign it with an air-gapped
+          hardware wallet (SeedSigner, Specter&nbsp;DIY, &hellip;), and compare the result
+          byte-for-byte against the results expected from standard deterministic-nonce algorithms
           (RFC&nbsp;6979). Malicious firmware can covertly leak ("exfiltrate") your master seed
           inside signature nonces &mdash; in attacks such as Dark&nbsp;Skippy,
           a 12-word seed can be extracted from as few as
@@ -149,6 +149,35 @@
         </div>
       </section>
 
+      <!-- ================= Signing mode ================= -->
+      <div
+        class="grid grid-cols-2 gap-1 rounded-xl border border-slate-800 bg-slate-900/60 p-1"
+        role="tablist"
+        aria-label="Signing mode"
+      >
+        <button
+          type="button"
+          role="tab"
+          @click="selectMode('tx')"
+          :aria-selected="mode === 'tx'"
+          class="cursor-pointer rounded-lg px-4 py-2.5 text-sm font-medium transition"
+          :class="mode === 'tx' ? 'bg-amber-500/20 text-amber-300' : 'text-slate-400 hover:bg-slate-800 hover:text-slate-200'"
+        >
+          Transaction Signing
+        </button>
+        <button
+          type="button"
+          role="tab"
+          @click="selectMode('message')"
+          :aria-selected="mode === 'message'"
+          class="cursor-pointer rounded-lg px-4 py-2.5 text-sm font-medium transition"
+          :class="mode === 'message' ? 'bg-amber-500/20 text-amber-300' : 'text-slate-400 hover:bg-slate-800 hover:text-slate-200'"
+        >
+          Message Signing (BIP-137)
+        </button>
+      </div>
+
+      <div x-show="mode === 'tx'" class="space-y-6">
       <!-- ================= Section 2: nLockTime ================= -->
       <section class="space-y-4 rounded-2xl border border-slate-800 bg-slate-900/60 p-6">
         <h2 class="flex items-center gap-3 text-lg font-semibold">
@@ -454,47 +483,109 @@
           Expected signed transactions
         </h2>
         <p class="text-sm text-slate-400">
-          Different wallets choose the ECDSA nonce differently. All of the algorithms below are
-          deterministic, so the exact signed transaction each family of wallets should return can be
-          computed in advance. Wallets that add random extra entropy (e.g. anti-exfil protocols with
-          host commitments) cannot be predicted this way.
+          Wallets that add random extra entropy (e.g. anti-exfil protocols with host commitments)
+          cannot be predicted this way.
         </p>
-        <p x-show="!variants.length" class="text-sm text-slate-400">
+        <p x-show="!txReady" class="text-sm text-slate-400">
           The expected signed transactions will appear once the PSBT above can be built.
         </p>
-        <div x-show="variants.length" class="space-y-5">
-          <template x-for="variant in variants" :key="variant.label">
-            <div>
-              <div class="flex items-start gap-2">
-                <textarea
-                  readonly
-                  :value="variant.txHex"
-                  @click="selectAll($event)"
-                  @copy="showCopied(variant.label)"
-                  rows="5"
-                  spellcheck="false"
-                  class="w-full cursor-pointer rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-xs text-slate-300 focus:outline-none focus:ring-2 focus:ring-amber-500/40"
-                ></textarea>
-                <div class="relative shrink-0">
-                  <button
-                    @click="copyText(variant.txHex, variant.label)"
-                    class="inline-flex items-center rounded-lg border border-slate-700 p-2 hover:bg-slate-800"
-                    title="Copy signed transaction to clipboard"
-                    type="button"
-                  >
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="h-4 w-4"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
-                  </button>
-                  <span
-                    x-show="copiedKey === variant.label"
-                    x-transition.opacity
-                    class="absolute -top-9 right-0 whitespace-nowrap rounded-md bg-slate-700 px-2 py-1 text-xs text-slate-100 shadow-lg"
-                  >Copied to clipboard</span>
-                </div>
+        <div x-show="txReady" class="space-y-5">
+          <div>
+            <div class="flex items-start gap-2">
+              <textarea
+                readonly
+                :value="txGrindHex"
+                @click="selectAll($event)"
+                @copy="showCopied('tx-grind')"
+                rows="5"
+                spellcheck="false"
+                class="w-full cursor-pointer rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-xs text-slate-300 focus:outline-none focus:ring-2 focus:ring-amber-500/40"
+              ></textarea>
+              <div class="relative shrink-0">
+                <button
+                  @click="copyText(txGrindHex, 'tx-grind')"
+                  class="inline-flex items-center rounded-lg border border-slate-700 p-2 hover:bg-slate-800"
+                  title="Copy signed transaction to clipboard"
+                  type="button"
+                >
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="h-4 w-4"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
+                </button>
+                <span
+                  x-show="copiedKey === 'tx-grind'"
+                  x-transition.opacity
+                  class="absolute -top-9 right-0 whitespace-nowrap rounded-md bg-slate-700 px-2 py-1 text-xs text-slate-100 shadow-lg"
+                >Copied to clipboard</span>
               </div>
-              <p class="mt-1 text-sm font-medium text-slate-200" x-text="variant.label"></p>
-              <p class="text-xs text-slate-500" x-text="variant.wallets"></p>
             </div>
-          </template>
+            <div x-show="!txGrindSplit">
+              <p class="mt-1 text-sm font-medium text-slate-200">RFC 6979 + low-R grinding</p>
+              <p class="text-xs text-slate-500">Bitcoin Core, embit (SeedSigner, Specter DIY, Krux), bitcoinjs-lib with lowR</p>
+            </div>
+            <div x-show="txGrindSplit">
+              <p class="mt-1 text-sm font-medium text-slate-200">RFC 6979 + low-R grinding</p>
+              <p class="text-xs text-slate-500">SeedSigner, Specter DIY, Krux</p>
+            </div>
+          </div>
+          <div x-show="txGrindSplit">
+            <div class="flex items-start gap-2">
+              <textarea
+                readonly
+                :value="txCoreHex"
+                @click="selectAll($event)"
+                @copy="showCopied('tx-core')"
+                rows="5"
+                spellcheck="false"
+                class="w-full cursor-pointer rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-xs text-slate-300 focus:outline-none focus:ring-2 focus:ring-amber-500/40"
+              ></textarea>
+              <div class="relative shrink-0">
+                <button
+                  @click="copyText(txCoreHex, 'tx-core')"
+                  class="inline-flex items-center rounded-lg border border-slate-700 p-2 hover:bg-slate-800"
+                  title="Copy signed transaction to clipboard"
+                  type="button"
+                >
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="h-4 w-4"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
+                </button>
+                <span
+                  x-show="copiedKey === 'tx-core'"
+                  x-transition.opacity
+                  class="absolute -top-9 right-0 whitespace-nowrap rounded-md bg-slate-700 px-2 py-1 text-xs text-slate-100 shadow-lg"
+                >Copied to clipboard</span>
+              </div>
+            </div>
+            <p class="mt-1 text-sm font-medium text-slate-200">RFC 6979 + low-R grinding — Bitcoin Core / bitcoinjs lowR</p>
+            <p class="text-xs text-slate-500">Bitcoin Core, bitcoinjs-lib with lowR</p>
+          </div>
+          <div>
+            <div class="flex items-start gap-2">
+              <textarea
+                readonly
+                :value="txPlainHex"
+                @click="selectAll($event)"
+                @copy="showCopied('tx-plain')"
+                rows="5"
+                spellcheck="false"
+                class="w-full cursor-pointer rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-xs text-slate-300 focus:outline-none focus:ring-2 focus:ring-amber-500/40"
+              ></textarea>
+              <div class="relative shrink-0">
+                <button
+                  @click="copyText(txPlainHex, 'tx-plain')"
+                  class="inline-flex items-center rounded-lg border border-slate-700 p-2 hover:bg-slate-800"
+                  title="Copy signed transaction to clipboard"
+                  type="button"
+                >
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="h-4 w-4"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
+                </button>
+                <span
+                  x-show="copiedKey === 'tx-plain'"
+                  x-transition.opacity
+                  class="absolute -top-9 right-0 whitespace-nowrap rounded-md bg-slate-700 px-2 py-1 text-xs text-slate-100 shadow-lg"
+                >Copied to clipboard</span>
+              </div>
+            </div>
+            <p class="mt-1 text-sm font-medium text-slate-200">RFC 6979 plain</p>
+            <p class="text-xs text-slate-500">trezor-crypto family and others</p>
+          </div>
         </div>
       </section>
 
@@ -577,6 +668,293 @@
           </p>
         </div>
       </section>
+      </div>
+
+      <div x-show="mode === 'message'" x-cloak class="space-y-6">
+      <!-- ================= Section 2: Derivation path ================= -->
+      <section class="space-y-4 rounded-2xl border border-slate-800 bg-slate-900/60 p-6">
+        <h2 class="flex items-center gap-3 text-lg font-semibold">
+          <span class="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-amber-500/15 text-sm font-bold text-amber-400">2</span>
+          Address derivation path
+        </h2>
+        <div class="max-w-xl">
+          <p class="mb-1 text-sm text-slate-400">BIP84 derivation path (m/84h/0h/&lt;account&gt;h/&lt;0|1&gt;/&lt;address_index&gt;)</p>
+          <input
+            x-model="messagePath.value"
+            @blur="blurField(messagePath, validateBip84Path)"
+            @input="inputField(messagePath, validateBip84Path)"
+            :class="messagePath.error ? 'border-red-500' : 'border-slate-700'"
+            spellcheck="false"
+            autocomplete="off"
+            class="w-full rounded-lg border bg-slate-950 px-3 py-2 font-mono text-sm focus:outline-none focus:ring-2 focus:ring-amber-500/40"
+          />
+          <p x-show="messagePath.error" x-text="messagePath.error" class="mt-1 text-sm text-red-400"></p>
+          <p x-show="messageAddress" class="mt-2 break-all font-mono text-sm text-slate-200" x-text="messageAddress"></p>
+        </div>
+      </section>
+
+      <!-- ================= Section 3: Message ================= -->
+      <section class="space-y-4 rounded-2xl border border-slate-800 bg-slate-900/60 p-6">
+        <h2 class="flex items-center gap-3 text-lg font-semibold">
+          <span class="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-amber-500/15 text-sm font-bold text-amber-400">3</span>
+          Message
+        </h2>
+        <textarea
+          x-model="message.value"
+          rows="4"
+          spellcheck="false"
+          autocomplete="off"
+          placeholder="Message to sign"
+          class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-sm focus:outline-none focus:ring-2 focus:ring-amber-500/40"
+        ></textarea>
+        <p class="text-sm text-slate-400">
+          The message is signed exactly as typed, including spaces and line breaks. An empty message is not signed.
+        </p>
+      </section>
+
+      <!-- ================= Section 4: Signing QR ================= -->
+      <section class="space-y-4 rounded-2xl border border-slate-800 bg-slate-900/60 p-6">
+        <h2 class="flex items-center gap-3 text-lg font-semibold">
+          <span class="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-amber-500/15 text-sm font-bold text-amber-400">4</span>
+          Signing QR
+        </h2>
+        <p class="text-sm text-slate-400">
+          Air-gapped wallets such as <strong>SeedSigner</strong> and <strong>Specter&nbsp;DIY</strong>
+          can scan this QR instead of typing the message on the device. The code is
+          <code class="text-slate-300">signmessage &lt;path&gt; ascii:&lt;message&gt;</code>.
+        </p>
+        <p x-show="!signMessageQr" class="text-sm text-slate-400">
+          The QR will appear once the derivation path is valid and the message is not empty.
+        </p>
+        <div x-show="signMessageQr" class="flex flex-col items-start gap-3">
+          <div class="rounded-xl bg-white p-3">
+            <canvas x-ref="signMessageQrCanvas" width="280" height="280"></canvas>
+          </div>
+          <p class="break-all font-mono text-xs text-slate-400" x-text="signMessageQr"></p>
+        </div>
+      </section>
+
+      <!-- ================= Section 5: Expected signed messages ================= -->
+      <section class="space-y-4 rounded-2xl border border-slate-800 bg-slate-900/60 p-6">
+        <h2 class="flex items-center gap-3 text-lg font-semibold">
+          <span class="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-amber-500/15 text-sm font-bold text-amber-400">5</span>
+          Expected signed messages
+        </h2>
+        <p class="text-sm text-slate-400">
+          Wallets that add random extra entropy (e.g. anti-exfil protocols with host commitments)
+          cannot be predicted this way.
+        </p>
+        <p x-show="!msgReady" class="text-sm text-slate-400" x-text="messageBuildProblem"></p>
+        <div x-show="msgReady" class="space-y-5">
+          <div>
+            <div class="flex items-start gap-2">
+              <textarea
+                readonly
+                :value="msgGrindSig"
+                @click="selectAll($event)"
+                @copy="showCopied('msg-grind')"
+                rows="3"
+                spellcheck="false"
+                class="w-full cursor-pointer rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-xs text-slate-300 focus:outline-none focus:ring-2 focus:ring-amber-500/40"
+              ></textarea>
+              <div class="relative shrink-0">
+                <button
+                  @click="copyText(msgGrindSig, 'msg-grind')"
+                  class="inline-flex items-center rounded-lg border border-slate-700 p-2 hover:bg-slate-800"
+                  title="Copy signed message to clipboard"
+                  type="button"
+                >
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="h-4 w-4"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
+                </button>
+                <span
+                  x-show="copiedKey === 'msg-grind'"
+                  x-transition.opacity
+                  class="absolute -top-9 right-0 whitespace-nowrap rounded-md bg-slate-700 px-2 py-1 text-xs text-slate-100 shadow-lg"
+                >Copied to clipboard</span>
+              </div>
+            </div>
+            <div x-show="!msgGrindSplit">
+              <p class="mt-1 text-sm font-medium text-slate-200">RFC 6979 + low-R grinding — BIP-137 P2WPKH</p>
+              <p class="text-xs text-slate-500">bitcoinjs-lib with lowR</p>
+            </div>
+            <div x-show="msgGrindSplit">
+              <p class="mt-1 text-sm font-medium text-slate-200">RFC 6979 + low-R grinding — BIP-137 P2WPKH (embit)</p>
+              <p class="text-xs text-slate-500">embit</p>
+            </div>
+          </div>
+          <div x-show="msgGrindSplit">
+            <div class="flex items-start gap-2">
+              <textarea
+                readonly
+                :value="msgCoreSig"
+                @click="selectAll($event)"
+                @copy="showCopied('msg-core')"
+                rows="3"
+                spellcheck="false"
+                class="w-full cursor-pointer rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-xs text-slate-300 focus:outline-none focus:ring-2 focus:ring-amber-500/40"
+              ></textarea>
+              <div class="relative shrink-0">
+                <button
+                  @click="copyText(msgCoreSig, 'msg-core')"
+                  class="inline-flex items-center rounded-lg border border-slate-700 p-2 hover:bg-slate-800"
+                  title="Copy signed message to clipboard"
+                  type="button"
+                >
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="h-4 w-4"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
+                </button>
+                <span
+                  x-show="copiedKey === 'msg-core'"
+                  x-transition.opacity
+                  class="absolute -top-9 right-0 whitespace-nowrap rounded-md bg-slate-700 px-2 py-1 text-xs text-slate-100 shadow-lg"
+                >Copied to clipboard</span>
+              </div>
+            </div>
+            <p class="mt-1 text-sm font-medium text-slate-200">RFC 6979 + low-R grinding — BIP-137 P2WPKH (bitcoinjs-lib with lowR)</p>
+            <p class="text-xs text-slate-500">bitcoinjs-lib with lowR</p>
+          </div>
+          <div>
+            <div class="flex items-start gap-2">
+              <textarea
+                readonly
+                :value="msgPlainSig"
+                @click="selectAll($event)"
+                @copy="showCopied('msg-plain')"
+                rows="3"
+                spellcheck="false"
+                class="w-full cursor-pointer rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-xs text-slate-300 focus:outline-none focus:ring-2 focus:ring-amber-500/40"
+              ></textarea>
+              <div class="relative shrink-0">
+                <button
+                  @click="copyText(msgPlainSig, 'msg-plain')"
+                  class="inline-flex items-center rounded-lg border border-slate-700 p-2 hover:bg-slate-800"
+                  title="Copy signed message to clipboard"
+                  type="button"
+                >
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="h-4 w-4"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
+                </button>
+                <span
+                  x-show="copiedKey === 'msg-plain'"
+                  x-transition.opacity
+                  class="absolute -top-9 right-0 whitespace-nowrap rounded-md bg-slate-700 px-2 py-1 text-xs text-slate-100 shadow-lg"
+                >Copied to clipboard</span>
+              </div>
+            </div>
+            <p class="mt-1 text-sm font-medium text-slate-200">RFC 6979 plain — BIP-137 P2WPKH</p>
+            <p class="text-xs text-slate-500">trezor-crypto family and others</p>
+          </div>
+          <div>
+            <div class="flex items-start gap-2">
+              <textarea
+                readonly
+                :value="msgElectrumSig"
+                @click="selectAll($event)"
+                @copy="showCopied('msg-electrum')"
+                rows="3"
+                spellcheck="false"
+                class="w-full cursor-pointer rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-xs text-slate-300 focus:outline-none focus:ring-2 focus:ring-amber-500/40"
+              ></textarea>
+              <div class="relative shrink-0">
+                <button
+                  @click="copyText(msgElectrumSig, 'msg-electrum')"
+                  class="inline-flex items-center rounded-lg border border-slate-700 p-2 hover:bg-slate-800"
+                  title="Copy signed message to clipboard"
+                  type="button"
+                >
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="h-4 w-4"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
+                </button>
+                <span
+                  x-show="copiedKey === 'msg-electrum'"
+                  x-transition.opacity
+                  class="absolute -top-9 right-0 whitespace-nowrap rounded-md bg-slate-700 px-2 py-1 text-xs text-slate-100 shadow-lg"
+                >Copied to clipboard</span>
+              </div>
+            </div>
+            <p class="mt-1 text-sm font-medium text-slate-200">RFC 6979 plain — BIP-137 compressed P2PKH</p>
+            <p class="text-xs text-slate-500">SeedSigner, Specter DIY, Krux</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= Section 6: Signed message intake ================= -->
+      <section
+        @dragover.prevent="dragOver = true"
+        @dragleave.prevent="dragOver = false"
+        @drop.prevent="handleDrop($event)"
+        :class="dragOver ? 'ring-2 ring-amber-400' : ''"
+        class="space-y-4 rounded-2xl border border-slate-800 bg-slate-900/60 p-6"
+      >
+        <h2 class="flex items-center gap-3 text-lg font-semibold">
+          <span class="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-amber-500/15 text-sm font-bold text-amber-400">6</span>
+          Signed message from the hardware wallet
+        </h2>
+        <p class="text-sm text-slate-400">
+          Paste the BIP-137 signature the wallet returned. Wallets show this 65-byte
+          <code>header || r || s</code> signature as base64 (Electrum, Trezor Suite, Sparrow) or,
+          less often, as hex. You can also upload it as a file, drag &amp; drop the file anywhere
+          on this box, or scan the wallet's QR code with your camera. Once a signature can be
+          read, this box is replaced with its base64 form. Binary files are converted automatically.
+        </p>
+        <textarea
+          x-model="messageArtifactText"
+          rows="4"
+          spellcheck="false"
+          autocomplete="off"
+          placeholder="BIP-137 signature, base64 or hex"
+          class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-xs focus:outline-none focus:ring-2 focus:ring-amber-500/40"
+        ></textarea>
+        <div class="flex flex-wrap items-center gap-3">
+          <label class="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-slate-700 px-3 py-2 text-sm font-medium hover:bg-slate-800">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="h-4 w-4"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" x2="12" y1="3" y2="15"/></svg>
+            Upload file
+            <input type="file" class="hidden" @change="handleFileInput($event)" />
+          </label>
+          <button
+            x-show="!scan.active"
+            @click="startScan()"
+            class="inline-flex items-center gap-2 rounded-lg border border-slate-700 px-3 py-2 text-sm font-medium hover:bg-slate-800"
+            type="button"
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="h-4 w-4"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/></svg>
+            Scan QR with camera
+          </button>
+          <button
+            x-show="scan.active"
+            @click="stopScan()"
+            class="inline-flex items-center gap-2 rounded-lg border border-red-500/50 px-3 py-2 text-sm font-medium text-red-300 hover:bg-red-500/10"
+            type="button"
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="h-4 w-4"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+            Stop scanning
+          </button>
+        </div>
+        <p x-show="scan.error" x-text="scan.error" class="text-sm text-red-400"></p>
+        <div x-show="scan.active" class="space-y-2">
+          <video x-ref="messageScanVideo" muted playsinline class="w-full max-w-md rounded-xl border border-slate-700"></video>
+          <div class="max-w-md">
+            <div class="h-2 overflow-hidden rounded-full bg-slate-800">
+              <div class="h-full bg-amber-500 transition-all" :style="`width: ${scanPercent}%`"></div>
+            </div>
+            <p class="mt-1 text-sm text-slate-400">
+              <span x-text="scanPercent + '%'"></span>
+              <span x-text="scan.format ? (' - ' + scan.format) : ' - waiting for a QR code…'"></span>
+            </p>
+          </div>
+        </div>
+        <div class="rounded-xl border border-slate-800 bg-slate-950/60 p-4 text-sm text-slate-400">
+          <p>
+            <strong class="text-slate-300">Camera not working?</strong> In some browsers the camera
+            is not available when this page is opened directly as a file
+            (<code>file://</code>&hellip;). Serve it over localhost instead: open a terminal in the
+            folder containing this HTML file and run
+          </p>
+          <pre class="mt-2 overflow-x-auto rounded-lg bg-slate-900 p-3 font-mono text-xs text-slate-300">python -m http.server 8000</pre>
+          <p class="mt-2">
+            then browse to <code class="text-slate-300">http://localhost:8000/</code> and open this
+            page from there.
+          </p>
+        </div>
+      </section>
+      </div>
 
       <!-- ================= Verdict ================= -->
       <section class="space-y-4 rounded-2xl border border-slate-800 bg-slate-900/60 p-6">
@@ -586,46 +964,58 @@
           </span>
           Verdict
         </h2>
-        <p x-show="!artifactText.trim()" class="text-sm text-slate-400">
+        <p x-show="verdictPending && mode === 'tx'" class="text-sm text-slate-400">
           The verdict will appear here after you provide the signed transaction returned by the
           hardware wallet.
         </p>
+        <p x-show="verdictPending && mode === 'message'" class="text-sm text-slate-400">
+          The verdict will appear here after you provide the signed message returned by the
+          hardware wallet.
+        </p>
         <div
-          x-show="parseProblem"
+          x-show="verdictProblem"
           class="flex gap-3 rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 text-sm text-amber-100"
         >
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="mt-0.5 h-5 w-5 shrink-0 text-amber-400"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>
-          <p>Could not read the provided data: <span x-text="parseProblem"></span></p>
+          <p>Could not read the provided data: <span x-text="verdictProblem"></span></p>
         </div>
-        <template x-if="analysis && analysis.ok && analysis.matched">
+        <template x-if="verdictAnalysis && verdictAnalysis.ok && verdictAnalysis.matched">
           <div class="flex gap-3 rounded-xl border border-green-500/40 bg-green-500/10 p-4 text-green-100">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="mt-0.5 h-6 w-6 shrink-0 text-green-400"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg>
             <div class="space-y-1">
               <p class="font-semibold">
-                The signed transaction matches the expected signed transaction of
-                <span x-text="analysis.matched.label"></span>.
+                The signed <span x-text="verdictKind"></span> matches the expected signed <span x-text="verdictKind"></span> of
+                <span x-text="verdictAnalysis.matched.label"></span>.
               </p>
-              <p class="text-sm text-green-200/80" x-text="analysis.matched.wallets"></p>
+              <p class="text-sm text-green-200/80" x-text="verdictAnalysis.matched.wallets"></p>
             </div>
           </div>
         </template>
-        <template x-if="analysis && (!analysis.ok || !analysis.matched)">
+        <template x-if="verdictAnalysis && (!verdictAnalysis.ok || !verdictAnalysis.matched)">
           <div class="flex gap-3 rounded-xl border border-red-500/40 bg-red-500/10 p-4 text-red-100">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="mt-0.5 h-6 w-6 shrink-0 text-red-400"><circle cx="12" cy="12" r="10"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/></svg>
             <div class="space-y-2">
               <p class="font-semibold">
-                The signed transaction does not match any of the expected signed transactions.
+                The signed <span x-text="verdictKind"></span> does not match any of the expected signed <span x-text="verdictKind === 'message' ? 'messages' : 'transactions'"></span>.
               </p>
-              <p x-show="analysis && !analysis.ok" class="text-sm">
-                Details: <span x-text="analysis && analysis.error"></span>
+              <p x-show="verdictAnalysis && !verdictAnalysis.ok" class="text-sm">
+                Details: <span x-text="verdictAnalysis && verdictAnalysis.error"></span>
               </p>
-              <p class="text-sm text-red-200/90">
+              <p x-show="mode === 'tx'" class="text-sm text-red-200/90">
                 Don't panic &mdash; this does not necessarily mean that your hardware wallet is
                 malicious. Maybe it is a different air-gapped hardware wallet that we did not
                 test, or a new firmware version that uses a different algorithm for choosing the
                 signature nonce. Consider asking in online forums &mdash; since the seed here should
                 be fake, you can freely share the seed phrase, the PSBT and the signed transaction
                 that the hardware wallet returned.
+              </p>
+              <p x-show="mode === 'message'" class="text-sm text-red-200/90">
+                Don't panic &mdash; this does not necessarily mean that your hardware wallet is
+                malicious. Maybe it is a different air-gapped hardware wallet that we did not
+                test, or a new firmware version that uses a different algorithm for choosing the
+                signature nonce. Consider asking in online forums &mdash; since the seed here should
+                be fake, you can freely share the seed phrase, the message, the derivation path
+                and the signature that the hardware wallet returned.
               </p>
             </div>
           </div>

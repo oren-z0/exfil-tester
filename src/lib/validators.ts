@@ -66,13 +66,8 @@ export function parseLockTime(text: string): number | null {
 export function parseOutputDest(text: string): OutputDest | null {
   const trimmed = text.trim();
   if (/^m\//i.test(trimmed)) {
-    const match = /^m\/84[h']\/0[h']\/(\d+)[h']\/([01])\/(\d+)$/.exec(trimmed);
-    if (!match) return null;
-    const account = Number(match[1]);
-    const change = Number(match[2]);
-    const addressIndex = Number(match[3]);
-    if (account > MAX_HARDENED_INDEX || addressIndex > MAX_HARDENED_INDEX) return null;
-    return { kind: 'change', account, change, addressIndex };
+    const path = parseBip84Path(trimmed);
+    return path ? { kind: 'change', ...path } : null;
   }
   try {
     decodeAddressScript(trimmed);
@@ -129,6 +124,27 @@ export function validateSequence(text: string): string | null {
   if (!text.trim()) return 'Enter an nSequence';
   if (parseSequence(text) === null) {
     return 'nSequence must be an integer or 0x-hex up to 0xffffffff';
+  }
+  return null;
+}
+
+/** BIP84 receive or change path: m/84h/0h/<account>h/<0|1>/<address_index>. */
+export function parseBip84Path(
+  text: string
+): { account: number; change: number; addressIndex: number } | null {
+  const match = /^m\/84[h']\/0[h']\/(\d+)[h']\/([01])\/(\d+)$/.exec(text.trim());
+  if (!match) return null;
+  const account = Number(match[1]);
+  const change = Number(match[2]);
+  const addressIndex = Number(match[3]);
+  if (account > MAX_HARDENED_INDEX || addressIndex > MAX_HARDENED_INDEX) return null;
+  return { account, change, addressIndex };
+}
+
+export function validateBip84Path(text: string): string | null {
+  if (!text.trim()) return 'Enter a BIP84 derivation path';
+  if (!parseBip84Path(text)) {
+    return 'Expected format: m/84h/0h/<account>h/<0|1>/<address_index>';
   }
   return null;
 }

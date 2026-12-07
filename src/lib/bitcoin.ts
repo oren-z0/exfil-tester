@@ -216,23 +216,34 @@ function derLen(sig: { toBytes: (f: 'der') => Uint8Array }): number {
   return sig.toBytes('der').length;
 }
 
-/** Signs a 32-byte hash, returning the DER signature (without sighash byte). */
-export function signHashWithVariant(
+type RecoverableSig = ReturnType<typeof secp.Signature.fromBytes>;
+
+/** RFC 6979 signature with a recovery id. `format: 'recovered'` is `rec || r || s`. */
+function signRecoverable(
+  msgHash: Uint8Array,
+  privateKey: Uint8Array,
+  extraEntropy?: Uint8Array
+): RecoverableSig {
+  return secp.Signature.fromBytes(
+    secp.sign(msgHash, privateKey, {
+      prehash: false,
+      lowS: true,
+      format: 'recovered',
+      ...(extraEntropy ? { extraEntropy } : {}),
+    }),
+    'recovered'
+  );
+}
+
+/** Signs a 32-byte hash with one nonce variant, returning the recoverable signature. */
+export function signHashRecoverable(
   msgHash: Uint8Array,
   privateKey: Uint8Array,
   variant: NonceVariant
-): Uint8Array {
-  const signOnce = (extraEntropy?: Uint8Array) =>
-    secp.Signature.fromBytes(
-      secp.sign(msgHash, privateKey, {
-        prehash: false,
-        lowS: true,
-        ...(extraEntropy ? { extraEntropy } : {}),
-      })
-    );
-  let sig = signOnce();
+): RecoverableSig {
+  let sig = signRecoverable(msgHash, privateKey);
   if (variant !== 'plain') {
-    const accepted = (s: typeof sig) =>
+    const accepted = (s: RecoverableSig) =>
       variant === 'grind-embit' ? derLen(s) <= 70 : s.r < TWO_POW_255;
     const entropy = new Uint8Array(32);
     let counter = 1;
@@ -242,12 +253,229 @@ export function signHashWithVariant(
       entropy[1] = (counter >>> 8) & 0xff;
       entropy[2] = (counter >>> 16) & 0xff;
       entropy[3] = (counter >>> 24) & 0xff;
-      sig = signOnce(entropy);
+      sig = signRecoverable(msgHash, privateKey, entropy);
       counter++;
       if (counter > 100000) throw new Error('low-R grinding did not converge');
     }
   }
-  return sig.toBytes('der');
+  return sig;
+}
+
+/** Signs a 32-byte hash, returning the DER signature (without sighash byte). */
+export function signHashWithVariant(
+  msgHash: Uint8Array,
+  privateKey: Uint8Array,
+  variant: NonceVariant
+): Uint8Array {
+  return signHashRecoverable(msgHash, privateKey, variant).toBytes('der');
+}
+
+// ---------------------------------------------------------------------------
+// BIP-137 message signatures for native segwit (P2WPKH) keys.
+// ---------------------------------------------------------------------------
+
+/** Header base for a P2WPKH key. The recovery id (0–3) is added to this. */
+const BIP137_P2WPKH = 39;
+/** Compressed P2PKH header base. SeedSigner, Specter DIY and Krux use this even for bc1q keys. */
+const BIP137_P2PKH_COMPRESSED = 31;
+
+export type MessageHeader = 'p2wpkh' | 'p2pkh-compressed';
+const MESSAGE_MAGIC = new TextEncoder().encode('Bitcoin Signed Message:\n');
+
+function compactSize(length: number): Uint8Array {
+  if (length < 0xfd) return Uint8Array.of(length);
+  if (length <= 0xffff) return Uint8Array.of(0xfd, length & 0xff, (length >> 8) & 0xff);
+  return Uint8Array.of(
+    0xfe,
+    length & 0xff,
+    (length >>> 8) & 0xff,
+    (length >>> 16) & 0xff,
+    (length >>> 24) & 0xff
+  );
+}
+
+/**
+ * Double SHA-256 of the Bitcoin message envelope:
+ * `"\x18Bitcoin Signed Message:\n" || compactSize(message) || message`.
+ */
+export function bitcoinMessageHash(message: string): Uint8Array {
+  const body = new TextEncoder().encode(message);
+  const preimage = concatBytes(Uint8Array.of(MESSAGE_MAGIC.length), MESSAGE_MAGIC, compactSize(body.length), body);
+  return sha256(sha256(preimage));
+}
+
+/**
+ * Specter DIY / SeedSigner message-signing QR.
+ * `signmessage <derivation path> ascii:<message>`
+ */
+export function signMessageQrText(path: string, message: string): string {
+  return `signmessage ${path} ascii:${message}`;
+}
+
+/** Compact signature: base64 of `header || r || s` (65 bytes). */
+export function signBitcoinMessage(
+  message: string,
+  privateKey: Uint8Array,
+  variant: NonceVariant,
+  header: MessageHeader = 'p2wpkh'
+): string {
+  if (message.length === 0) throw new Error('Refusing to sign an empty message');
+  const sig = signHashRecoverable(bitcoinMessageHash(message), privateKey, variant);
+  const recovered = sig.toBytes('recovered');
+  const rec = recovered[0];
+  if (rec > 3) throw new Error('invalid recovery id');
+  const out = new Uint8Array(65);
+  out[0] = (header === 'p2pkh-compressed' ? BIP137_P2PKH_COMPRESSED : BIP137_P2WPKH) + rec;
+  out.set(recovered.subarray(1), 1);
+  return base64.encode(out);
+}
+
+export interface SignedMessageVariant {
+  ids: NonceVariant[];
+  header: MessageHeader;
+  label: string;
+  wallets: string;
+  /** Canonical base64 of the 65-byte compact signature. */
+  signature: string;
+}
+
+const MESSAGE_VARIANT_INFO: Record<NonceVariant, { label: string; wallets: string }> = {
+  'grind-embit': {
+    label: 'RFC 6979 + low-R grinding — embit',
+    wallets: 'embit',
+  },
+  'grind-core': {
+    label: 'RFC 6979 + low-R grinding — bitcoinjs lowR',
+    wallets: 'bitcoinjs-lib with lowR',
+  },
+  plain: {
+    label: 'RFC 6979 plain — BIP-137 P2WPKH',
+    wallets: 'trezor-crypto family and others',
+  },
+};
+
+function messageVariantMeta(
+  ids: readonly NonceVariant[],
+  header: MessageHeader
+): { label: string; wallets: string } {
+  if (header === 'p2pkh-compressed') {
+    return {
+      label: 'RFC 6979 plain — BIP-137 compressed P2PKH',
+      wallets: 'SeedSigner, Specter DIY, Krux',
+    };
+  }
+  const set = new Set(ids);
+  const labels: string[] = [];
+  const wallets: string[] = [];
+  if (set.has('grind-embit') && set.has('grind-core')) {
+    labels.push('RFC 6979 + low-R grinding — BIP-137 P2WPKH');
+    wallets.push('bitcoinjs-lib with lowR');
+  } else if (set.has('grind-embit')) {
+    labels.push('RFC 6979 + low-R grinding — BIP-137 P2WPKH (embit)');
+    wallets.push(MESSAGE_VARIANT_INFO['grind-embit'].wallets);
+  } else if (set.has('grind-core')) {
+    labels.push('RFC 6979 + low-R grinding — BIP-137 P2WPKH (bitcoinjs-lib with lowR)');
+    wallets.push(MESSAGE_VARIANT_INFO['grind-core'].wallets);
+  }
+  if (set.has('plain')) {
+    labels.push(MESSAGE_VARIANT_INFO.plain.label);
+    wallets.push(MESSAGE_VARIANT_INFO.plain.wallets);
+  }
+  return { label: labels.join(' / '), wallets: wallets.join('; ') };
+}
+
+/**
+ * Expected compact signatures for one message and one BIP84 key.
+ * BIP-137 P2WPKH (header 39–42): low-R grinding and plain RFC 6979.
+ * BIP-137 compressed P2PKH (header 31–34): plain RFC 6979, as used by SeedSigner, Specter DIY and Krux.
+ * An empty message is not signed.
+ */
+export function expectedSignedMessages(
+  message: string,
+  root: HDKey,
+  path: { account: number; change: number; addressIndex: number }
+): SignedMessageVariant[] {
+  if (message.length === 0) return [];
+  const key = derive84(root, path.account, path.change, path.addressIndex);
+  const order: NonceVariant[] = ['grind-embit', 'grind-core', 'plain'];
+  const result: SignedMessageVariant[] = [];
+  for (const variant of order) {
+    const signature = signBitcoinMessage(message, key.privateKey!, variant, 'p2wpkh');
+    const existing = result.find((r) => r.signature === signature);
+    if (existing) existing.ids.push(variant);
+    else result.push({ ids: [variant], header: 'p2wpkh', label: '', wallets: '', signature });
+  }
+  const electrum = signBitcoinMessage(message, key.privateKey!, 'plain', 'p2pkh-compressed');
+  result.push({
+    ids: ['plain'],
+    header: 'p2pkh-compressed',
+    label: '',
+    wallets: '',
+    signature: electrum,
+  });
+  for (const variant of result) {
+    const meta = messageVariantMeta(variant.ids, variant.header);
+    variant.label = meta.label;
+    variant.wallets = meta.wallets;
+  }
+  return result;
+}
+
+function isBip137Signature(bytes: Uint8Array): boolean {
+  return bytes.length === 65 && bytes[0] >= 27 && bytes[0] <= 42;
+}
+
+function decodeCompactSignature(compact: string): Uint8Array | null {
+  const hexBody = compact.replace(/^0x/i, '');
+  if (/^[0-9a-fA-F]+$/.test(hexBody) && hexBody.length === 130) {
+    const bytes = hex.decode(hexBody.toLowerCase());
+    return isBip137Signature(bytes) ? bytes : null;
+  }
+  try {
+    const bytes = base64.decode(compact);
+    return isBip137Signature(bytes) ? bytes : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Reads a BIP-137 signature from the forms wallets actually return: base64 of the
+ * 65-byte `header || r || s` (Electrum, Trezor Suite, Sparrow, Bitcoin Core), or the
+ * same 65 bytes as hex. Surrounding whitespace and a single armored blob are accepted.
+ * Returns canonical base64.
+ */
+export function parseSignedMessage(text: string): string {
+  const trimmed = text.trim();
+  if (!trimmed) throw new Error('No data');
+  const compact = trimmed.replace(/\s+/g, '');
+  const direct = decodeCompactSignature(compact);
+  if (direct) return base64.encode(direct);
+  const chunks = trimmed.match(/[A-Za-z0-9+/]{86,88}={0,2}/g) ?? [];
+  const found: Uint8Array[] = [];
+  for (const chunk of chunks) {
+    const bytes = decodeCompactSignature(chunk);
+    if (bytes) found.push(bytes);
+  }
+  if (found.length === 1) return base64.encode(found[0]);
+  if (found.length > 1) throw new Error('More than one signature found in the text');
+  throw new Error('Data is neither a 65-byte hex signature nor a 65-byte base64 signature');
+}
+
+export interface MessageAnalysis {
+  ok: boolean;
+  error?: string;
+  signature?: string;
+  matched?: SignedMessageVariant;
+}
+
+/** Compares a canonical BIP-137 signature against the expected variants. */
+export function analyzeSignedMessage(
+  signature: string,
+  variants: SignedMessageVariant[]
+): MessageAnalysis {
+  const matched = variants.find((v) => v.signature === signature);
+  return { ok: true, signature, matched };
 }
 
 /** BIP143 sighash (SIGHASH_ALL) for input `idx` of a p2wpkh spend. */
@@ -288,7 +516,7 @@ function mergeVariantMeta(existing: SignedVariant, variant: NonceVariant): void 
   const wallets: string[] = [];
   if (ids.has('grind-embit') && ids.has('grind-core')) {
     labels.push(
-      'RFC 6979 + low-R grinding — Bitcoin Core, embit (SeedSigner, Specter DIY, Krux), bitcoinjs lowR'
+      'RFC 6979 + low-R grinding'
     );
     wallets.push('Bitcoin Core, embit (SeedSigner, Specter DIY, Krux), bitcoinjs-lib with lowR');
   } else if (ids.has('grind-embit')) {

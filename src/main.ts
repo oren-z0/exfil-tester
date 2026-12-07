@@ -11,6 +11,13 @@ import {
   rootFromMnemonic,
   totalInputSats,
   expectedSignedVariants,
+  expectedSignedMessages,
+  parseSignedMessage,
+  analyzeSignedMessage,
+  derive84,
+  addressForKey,
+  pathString,
+  signMessageQrText,
   bytesStartWith,
   PSBT_MAGIC,
   classifyBytes,
@@ -20,6 +27,8 @@ import {
   vsizeFromTxHex,
   type Analysis,
   type Artifact,
+  type MessageAnalysis,
+  type SignedMessageVariant,
   type SignedVariant,
   type TxSpec,
 } from './lib/bitcoin';
@@ -40,11 +49,13 @@ import {
   parseAmount,
   parseInputPathSuffix,
   parseLockTime,
+  parseBip84Path,
   parseMnemonic,
   parseOutputDest,
   parseSequence,
   parseUtxoId,
   validateAmount,
+  validateBip84Path,
   validateInputPathSuffix,
   validateLastOutputAmount,
   validateLockTime,
@@ -144,11 +155,13 @@ let cachedRoot: HDKey | null = null;
 let psbtAnimator: QrAnimator | null = null;
 let lastAnimatedPsbt = '';
 let lastSeedQrKey = '';
+let lastSignMessageQr = '';
 let cameraScanner: CameraQrScanner | null = null;
 let scanDecoder: MultiQrDecoder | null = null;
 let recomputeTimer: ReturnType<typeof setTimeout> | null = null;
 let currentSpec: TxSpec | null = null;
 let currentVariants: SignedVariant[] = [];
+let currentMessageVariants: SignedMessageVariant[] = [];
 
 function rootFor(mnemonic: string): HDKey {
   if (mnemonic !== cachedRootMnemonic || !cachedRoot) {
@@ -209,6 +222,9 @@ Alpine.data('app', () => {
   return {
   githubUrl: 'https://github.com/oren-z0/exfil-tester',
 
+  /** Which signing flow is visible. Transaction signing is the default. */
+  mode: 'tx' as 'tx' | 'message',
+
   // --- form state ---
   seed: field(randomMnemonic(12)),
   lockTime: field('0'),
@@ -218,9 +234,33 @@ Alpine.data('app', () => {
   inputs: starting.inputs,
   outputs: starting.outputs,
 
+  // --- BIP-137 message signing ---
+  message: field(''),
+  messagePath: field('m/84h/0h/0h/0/0'),
+  /** P2WPKH address for the current path, once the seed and path are both valid. */
+  messageAddress: '',
+  /** `signmessage <path> ascii:<message>` payload, empty until both are usable. */
+  signMessageQr: '',
+  messageBuildProblem: 'Enter a message to sign.',
+  /** Both message cases stay in the page; they are shown once a signature exists. */
+  msgReady: false,
+  msgGrindSig: '',
+  /** bitcoinjs lowR, shown only when it differs from embit's grind. */
+  msgCoreSig: '',
+  msgPlainSig: '',
+  msgElectrumSig: '',
+  msgGrindSplit: false,
+
   // --- results ---
   psbtBase64: '',
-  variants: [] as { label: string; wallets: string; txHex: string }[],
+  /** Both transaction cases stay in the page; they are shown once a transaction exists. */
+  txReady: false,
+  /** embit grind, which matches Bitcoin Core / bitcoinjs lowR unless `txGrindSplit`. */
+  txGrindHex: '',
+  /** Bitcoin Core / bitcoinjs lowR, shown only when it differs from embit. */
+  txCoreHex: '',
+  txPlainHex: '',
+  txGrindSplit: false,
   /** vsize of an expected signed tx once the form can be fully built; otherwise null. */
   signedVsize: null as number | null,
   /** TXID of the expected signed tx (same across nonce variants for segwit); otherwise null. */
@@ -239,6 +279,10 @@ Alpine.data('app', () => {
   artifactText: '',
   analysis: null as Analysis | null,
   parseProblem: null as string | null,
+  // --- signed-message intake ---
+  messageArtifactText: '',
+  messageAnalysis: null as MessageAnalysis | null,
+  messageParseProblem: null as string | null,
   dragOver: false,
   scan: {
     active: false,
@@ -268,6 +312,10 @@ Alpine.data('app', () => {
       ]),
       this.outputs.map((r: OutputRow) => [r.amount.value, r.dest.value]),
       this.artifactText,
+      this.mode,
+      this.message.value,
+      this.messagePath.value,
+      this.messageArtifactText,
     ]);
   },
 
@@ -327,6 +375,7 @@ Alpine.data('app', () => {
         : validateAmount(value);
   },
   validateMnemonicText,
+  validateBip84Path,
   validateLockTime,
   validateAmount,
   validateInputPathSuffix,
@@ -358,6 +407,7 @@ Alpine.data('app', () => {
    */
   loadDarkSkippyExample(this: any): void {
     if (this.scan.active) this.stopScan();
+    this.mode = 'tx';
     this.seed = field(
       'flag effort pulp expire foster kite scan taste replace note hundred rural'
     );
@@ -396,6 +446,20 @@ Alpine.data('app', () => {
     this.seed.error = null;
   },
 
+  renderSignMessageQr(this: any): void {
+    const canvas = this.$refs.signMessageQrCanvas as HTMLCanvasElement | undefined;
+    const payload = this.signMessageQr as string;
+    if (!payload) {
+      lastSignMessageQr = '';
+      clearCanvas(canvas);
+      return;
+    }
+    if (canvas && payload !== lastSignMessageQr) {
+      lastSignMessageQr = payload;
+      void renderQr(canvas, payload, 280);
+    }
+  },
+
   renderSeedQr(this: any): void {
     const mnemonic = parseMnemonic(this.seed.value);
     const canvas = this.$refs.seedQrCanvas as HTMLCanvasElement | undefined;
@@ -413,6 +477,12 @@ Alpine.data('app', () => {
       lastSeedQrKey = key;
       void renderQr(canvas, payload, 240);
     }
+  },
+
+  selectMode(this: any, mode: 'tx' | 'message'): void {
+    if (this.mode === mode) return;
+    if (this.scan.active) this.stopScan();
+    this.mode = mode;
   },
 
   // --- section 2: locktime ---
@@ -450,6 +520,50 @@ Alpine.data('app', () => {
   },
 
   // --- recompute pipeline ---
+  clearTxExpected(this: any): void {
+    this.txReady = false;
+    this.txGrindHex = '';
+    this.txCoreHex = '';
+    this.txPlainHex = '';
+    this.txGrindSplit = false;
+  },
+
+  /** Fills the two fixed transaction boxes. Core's box stays hidden unless its bytes differ. */
+  showTxExpected(this: any, variants: SignedVariant[]): void {
+    const embit = variants.find((v) => v.ids.includes('grind-embit'));
+    const core = variants.find((v) => v.ids.includes('grind-core'));
+    const plain = variants.find((v) => v.ids.includes('plain'));
+    this.txGrindHex = embit?.txHex ?? '';
+    this.txCoreHex = core?.txHex ?? '';
+    this.txPlainHex = plain?.txHex ?? '';
+    this.txGrindSplit = !!embit && !!core && embit.txHex !== core.txHex;
+    this.txReady = Boolean(this.txGrindHex && this.txPlainHex);
+  },
+
+  clearMessageExpected(this: any): void {
+    this.msgReady = false;
+    this.msgGrindSig = '';
+    this.msgCoreSig = '';
+    this.msgPlainSig = '';
+    this.msgElectrumSig = '';
+    this.msgGrindSplit = false;
+  },
+
+  /** Fills the fixed message boxes. The bitcoinjs box stays hidden unless its bytes differ. */
+  showMessageExpected(this: any, variants: SignedMessageVariant[]): void {
+    const p2wpkh = (v: SignedMessageVariant) => v.header === 'p2wpkh';
+    const embit = variants.find((v) => p2wpkh(v) && v.ids.includes('grind-embit'));
+    const core = variants.find((v) => p2wpkh(v) && v.ids.includes('grind-core'));
+    const plain = variants.find((v) => p2wpkh(v) && v.ids.includes('plain'));
+    const electrum = variants.find((v) => v.header === 'p2pkh-compressed');
+    this.msgGrindSig = embit?.signature ?? '';
+    this.msgCoreSig = core?.signature ?? '';
+    this.msgPlainSig = plain?.signature ?? '';
+    this.msgElectrumSig = electrum?.signature ?? '';
+    this.msgGrindSplit = !!embit && !!core && embit.signature !== core.signature;
+    this.msgReady = Boolean(this.msgGrindSig && this.msgPlainSig && this.msgElectrumSig);
+  },
+
   scheduleRecompute(): void {
     if (recomputeTimer !== null) clearTimeout(recomputeTimer);
     recomputeTimer = setTimeout(() => this.recompute(), 150);
@@ -525,6 +639,17 @@ Alpine.data('app', () => {
       this.receiveAddressesText = '';
     }
 
+    this.recomputeMessage();
+
+    if (this.mode !== 'tx') {
+      // Leave the built PSBT in place, but don't rebuild it on every message keystroke.
+      psbtAnimator?.stop();
+      psbtAnimator = null;
+      lastAnimatedPsbt = '';
+      this.compareTransaction();
+      return;
+    }
+
     // PSBT + expected signed transactions.
     const result = this.buildSpec();
     const psbtCanvas = this.$refs.psbtQrCanvas as HTMLCanvasElement | undefined;
@@ -533,7 +658,7 @@ Alpine.data('app', () => {
       currentVariants = [];
       this.buildProblem = result.problem;
       this.psbtBase64 = '';
-      this.variants = [];
+      this.clearTxExpected();
       this.signedVsize = null;
       this.signedTxid = null;
       psbtAnimator?.stop();
@@ -551,11 +676,7 @@ Alpine.data('app', () => {
         currentVariants = variants;
         this.buildProblem = '';
         this.psbtBase64 = psbtBase64;
-        this.variants = variants.map((v) => ({
-          label: v.label,
-          wallets: v.wallets,
-          txHex: v.txHex,
-        }));
+        this.showTxExpected(variants);
         if (variants.length) {
           this.signedVsize = vsizeFromTxHex(variants[0].txHex);
           this.signedTxid = txidFromTxHex(variants[0].txHex);
@@ -574,7 +695,7 @@ Alpine.data('app', () => {
         currentVariants = [];
         this.buildProblem = `Cannot build the PSBT: ${e instanceof Error ? e.message : e}`;
         this.psbtBase64 = '';
-        this.variants = [];
+        this.clearTxExpected();
         this.signedVsize = null;
         this.signedTxid = null;
         psbtAnimator?.stop();
@@ -583,6 +704,62 @@ Alpine.data('app', () => {
       }
     }
 
+    this.compareTransaction();
+  },
+
+  recomputeMessage(this: any): void {
+    const mnemonic = parseMnemonic(this.seed.value);
+    const path = parseBip84Path(this.messagePath.value);
+    this.messageAddress = '';
+    this.signMessageQr =
+      path && this.message.value.length > 0
+        ? signMessageQrText(pathString(path.account, path.change, path.addressIndex), this.message.value)
+        : '';
+    this.renderSignMessageQr();
+    currentMessageVariants = [];
+    this.clearMessageExpected();
+    if (!mnemonic) {
+      this.messageBuildProblem = 'Enter a valid seed phrase to sign the message.';
+    } else if (!path) {
+      this.messageBuildProblem = 'Fix the derivation path to sign the message.';
+    } else {
+      const root = rootFor(mnemonic);
+      this.messageAddress = addressForKey(
+        derive84(root, path.account, path.change, path.addressIndex).publicKey!
+      );
+      if (this.message.value.length === 0) {
+        this.messageBuildProblem = 'Enter a message to sign.';
+      } else {
+        try {
+          const variants = expectedSignedMessages(this.message.value, root, path);
+          currentMessageVariants = variants;
+          this.showMessageExpected(variants);
+          this.messageBuildProblem = '';
+        } catch (e) {
+          this.messageBuildProblem = `Cannot sign the message: ${e instanceof Error ? e.message : e}`;
+        }
+      }
+    }
+
+    this.messageParseProblem = null;
+    this.messageAnalysis = null;
+    const text = this.messageArtifactText.trim();
+    if (!text) return;
+    if (!currentMessageVariants.length) {
+      this.messageParseProblem =
+        'Fix the message form above first - the expected signed messages cannot be computed.';
+      return;
+    }
+    try {
+      const signature = parseSignedMessage(text);
+      this.messageAnalysis = analyzeSignedMessage(signature, currentMessageVariants);
+      if (this.messageArtifactText.trim() !== signature) this.messageArtifactText = signature;
+    } catch (e) {
+      this.messageParseProblem = e instanceof Error ? e.message : String(e);
+    }
+  },
+
+  compareTransaction(this: any): void {
     // Compare the returned signed transaction, if any.
     this.parseProblem = null;
     this.analysis = null;
@@ -654,9 +831,11 @@ Alpine.data('app', () => {
     const file = event.dataTransfer?.files?.[0];
     if (file) await this.loadFile(file);
   },
-  async loadFile(file: File): Promise<void> {
+  async loadFile(this: any, file: File): Promise<void> {
     const bytes = new Uint8Array(await file.arrayBuffer());
-    this.artifactText = fileToArtifactText(bytes);
+    const text = fileToArtifactText(bytes);
+    if (this.mode === 'message') this.messageArtifactText = text;
+    else this.artifactText = text;
   },
 
   async startScan(this: any): Promise<void> {
@@ -669,7 +848,9 @@ Alpine.data('app', () => {
       return;
     }
     scanDecoder = new MultiQrDecoder();
-    const video = this.$refs.scanVideo as HTMLVideoElement;
+    const video = (
+      this.mode === 'message' ? this.$refs.messageScanVideo : this.$refs.scanVideo
+    ) as HTMLVideoElement;
     cameraScanner = new CameraQrScanner(video, (hit) => this.onScanHit(hit));
     this.scan.active = true;
     try {
@@ -687,6 +868,10 @@ Alpine.data('app', () => {
   },
   onScanHit(hit: ScanHit): void {
     if (!scanDecoder) return;
+    if (this.mode === 'message') {
+      this.onMessageScanHit(hit);
+      return;
+    }
     // A QR in binary mode may carry a raw PSBT directly.
     if (hit.binary.length && bytesStartWith(hit.binary, PSBT_MAGIC)) {
       this.artifactText = hex.encode(hit.binary);
@@ -701,6 +886,28 @@ Alpine.data('app', () => {
         const result = scanDecoder.result;
         this.artifactText =
           result.kind === 'bytes' ? hex.encode(result.bytes) : result.text;
+        this.stopScan();
+      }
+    } catch (e) {
+      this.scan.error = e instanceof Error ? e.message : String(e);
+      this.stopScan();
+    }
+  },
+  onMessageScanHit(hit: ScanHit): void {
+    if (!scanDecoder) return;
+    // A QR whose payload is the raw 65-byte signature.
+    if (hit.binary.length === 65 && hit.binary[0] >= 27 && hit.binary[0] <= 42) {
+      this.messageArtifactText = base64.encode(hit.binary);
+      this.stopScan();
+      return;
+    }
+    try {
+      const status = scanDecoder.feed(hit.text);
+      this.scan.progress = status.progress;
+      this.scan.format = status.format ?? null;
+      if (status.done && scanDecoder.result) {
+        const result = scanDecoder.result;
+        this.messageArtifactText = result.kind === 'bytes' ? hex.encode(result.bytes) : result.text;
         this.stopScan();
       }
     } catch (e) {
@@ -782,6 +989,21 @@ Alpine.data('app', () => {
   },
   get txidDisplay(): string {
     return this.signedTxid ?? '?';
+  },
+
+  /** Shared verdict copy for the transaction and message tabs. */
+  get verdictKind(): string {
+    return this.mode === 'message' ? 'message' : 'transaction';
+  },
+  get verdictPending(): boolean {
+    const text = this.mode === 'message' ? this.messageArtifactText : this.artifactText;
+    return !text.trim();
+  },
+  get verdictProblem(): string | null {
+    return this.mode === 'message' ? this.messageParseProblem : this.parseProblem;
+  },
+  get verdictAnalysis(): { ok: boolean; error?: string; matched?: { label: string; wallets: string } } | null {
+    return this.mode === 'message' ? this.messageAnalysis : this.analysis;
   },
   };
 });
